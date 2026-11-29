@@ -10,6 +10,7 @@ import { requireAdmin } from '@/modules/admin/admin-auth-routes.js';
 type OrderQuery = {
   current?: unknown;
   size?: unknown;
+  month?: unknown;
   orderNo?: unknown;
   nickname?: unknown;
   userId?: unknown;
@@ -24,6 +25,9 @@ type OrderRow = {
   nickname: string | null;
   avatar: string | null;
   packageName: string | null;
+  packageExt: string | null;
+  remark: string | null;
+  rechargeName: string | null;
   product: string | null;
   payChannel: string | null;
   status: string | null;
@@ -48,24 +52,70 @@ export function shanghaiMonthRange(now = new Date()) {
   }).formatToParts(now);
   const year = Number(parts.find((part) => part.type === 'year')?.value);
   const month = Number(parts.find((part) => part.type === 'month')?.value);
+  return monthRange(year, month);
+}
+
+export function incomeMonthRange(month: string | undefined, now = new Date()) {
+  if (!month) return shanghaiMonthRange(now);
+  const matched = /^(\d{4})-(\d{2})$/.exec(month);
+  const year = Number(matched?.[1]);
+  const monthNumber = Number(matched?.[2]);
+  if (!matched || monthNumber < 1 || monthNumber > 12) throw new AppError(400, '月份格式不正确');
+  return monthRange(year, monthNumber);
+}
+
+function monthRange(year: number, month: number) {
   const start = `${year}-${String(month).padStart(2, '0')}-01 00:00:00`;
   const next = new Date(Date.UTC(year, month, 1));
   const end = `${next.getUTCFullYear()}-${String(next.getUTCMonth() + 1).padStart(2, '0')}-01 00:00:00`;
   return { start, end, label: `${year}-${String(month).padStart(2, '0')}` };
 }
 
-function productName(value: string | null) {
-  if (!value) return null;
+const PRODUCT_LABELS: Record<string, string> = {
+  jisu: '极速海投',
+  offer: 'offer星球',
+  photo: 'AI证件照',
+  resume: '高分简历',
+  xingce: '行测超人',
+  campus: '校园市场圈',
+};
+
+export function productName(value: string | null) {
+  if (!value) return '未分类';
   const text = value.trim();
-  if (!text.startsWith('{')) return text;
-  try {
-    const parsed = JSON.parse(text) as { category?: unknown; webName?: unknown };
-    if (typeof parsed.category === 'string' && parsed.category) return parsed.category;
-    if (typeof parsed.webName === 'string' && parsed.webName) return parsed.webName;
-  } catch {
-    return null;
+  if (!text) return '未分类';
+  if (text.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(text) as { category?: unknown; webName?: unknown };
+      if (typeof parsed.category === 'string' && parsed.category) return productName(parsed.category);
+      if (typeof parsed.webName === 'string' && parsed.webName) return productName(parsed.webName);
+    } catch {
+      return '未分类';
+    }
+    return '未分类';
   }
-  return null;
+  return PRODUCT_LABELS[text.toLowerCase()] ?? text;
+}
+
+export function classifyOrderProduct(input: {
+  packageExt?: string | null;
+  remark?: string | null;
+  rechargeName?: string | null;
+}) {
+  const fromPackage = knownProduct(input.packageExt);
+  if (fromPackage) return fromPackage;
+  const fromRemark = knownProduct(input.remark);
+  if (fromRemark) return fromRemark;
+  const name = (input.rechargeName ?? '').trim();
+  if (name.includes('魔力') || name.includes('会员')) return '高分简历';
+  return '未分类';
+}
+
+function knownProduct(value: string | null | undefined) {
+  const text = (value ?? '').trim();
+  if (!text) return '';
+  const name = productName(text);
+  return name === '未分类' ? '' : name;
 }
 
 function dateText(value: unknown, label: string) {
@@ -112,23 +162,82 @@ export function registerPaymentOrderAdminRoutes(
 ) {
   const adminGuard = requireAdmin(env, db);
 
+  async function paidSummary(range?: { start: string; end: string }) {
+    const where = filters({}, range);
+    const result = await sql<{ income: number | string | null; paidCount: number | string | null }>`
+      SELECT COALESCE(SUM(${amountYuan}), 0) AS income, COUNT(*) AS paidCount
+      FROM t_payment_order o
+      WHERE ${where} AND o.status = '支付成功'
+    `.execute(db);
+    const row = result.rows[0];
+    return {
+      income: Math.round(Number(row?.income ?? 0) * 100) / 100,
+      paidCount: Number(row?.paidCount ?? 0),
+    };
+  }
+
+  async function paidByProduct(range?: { start: string; end: string }) {
+    const where = filters({}, range);
+    const result = await sql<{
+      packageExt: string | null;
+      remark: string | null;
+      rechargeName: string | null;
+      income: number | string | null;
+      paidCount: number | string | null;
+    }>`
+      SELECT
+        IFNULL(p.ext_json, '') AS packageExt,
+        IFNULL(o.remark, '') AS remark,
+        IFNULL(r.package_name, '') AS rechargeName,
+        COALESCE(SUM(${amountYuan}), 0) AS income,
+        COUNT(*) AS paidCount
+      FROM t_payment_order o
+      LEFT JOIN sc_member_package p ON p.id = o.product_id
+      LEFT JOIN t_recharge_record r ON r.id = o.recharge_record_id
+      WHERE ${where} AND o.status = '支付成功'
+      GROUP BY packageExt, remark, rechargeName
+    `.execute(db);
+    const merged = new Map<string, { product: string; income: number; paidCount: number }>();
+    for (const row of result.rows) {
+      const name = classifyOrderProduct(row);
+      const current = merged.get(name) ?? { product: name, income: 0, paidCount: 0 };
+      current.income = Math.round((current.income + Number(row.income ?? 0)) * 100) / 100;
+      current.paidCount += Number(row.paidCount ?? 0);
+      merged.set(name, current);
+    }
+    return [...merged.values()].sort((left, right) => right.income - left.income || right.paidCount - left.paidCount);
+  }
+
   app.get<{ Querystring: OrderQuery }>(
     '/app/paymentorder/statistics',
     { preHandler: adminGuard },
     async (request) => {
-      const month = shanghaiMonthRange();
-      const where = filters({}, month);
-      const result = await sql<{ income: number | string | null; paidCount: number | string | null }>`
-        SELECT COALESCE(SUM(${amountYuan}), 0) AS income, COUNT(*) AS paidCount
-        FROM t_payment_order o
-        LEFT JOIN client_user cu ON cu.ID = o.user_id AND cu.DELETE_FLAG = 'NOT_DELETE'
-        WHERE ${where} AND o.status = '支付成功'
-      `.execute(db);
-      const row = result.rows[0];
+      const month = incomeMonthRange(queryText(request.query.month) || undefined);
+      const [selected, total] = await Promise.all([paidSummary(month), paidSummary()]);
       return ok({
         month: month.label,
-        monthIncome: Math.round(Number(row?.income ?? 0) * 100) / 100,
-        monthPaidCount: Number(row?.paidCount ?? 0),
+        monthIncome: selected.income,
+        monthPaidCount: selected.paidCount,
+        totalIncome: total.income,
+        totalPaidCount: total.paidCount,
+      });
+    },
+  );
+
+  app.get<{ Querystring: OrderQuery }>(
+    '/app/paymentorder/statistics/products',
+    { preHandler: adminGuard },
+    async (request) => {
+      const monthText = queryText(request.query.month);
+      const month = monthText ? incomeMonthRange(monthText) : undefined;
+      const products = await paidByProduct(month);
+      const income = Math.round(products.reduce((sum, item) => sum + item.income, 0) * 100) / 100;
+      const paidCount = products.reduce((sum, item) => sum + item.paidCount, 0);
+      return ok({
+        month: month?.label ?? null,
+        income,
+        paidCount,
+        products,
       });
     },
   );
@@ -142,7 +251,8 @@ export function registerPaymentOrderAdminRoutes(
       const from = sql`
         FROM t_payment_order o
         LEFT JOIN client_user cu ON cu.ID = o.user_id AND cu.DELETE_FLAG = 'NOT_DELETE'
-        LEFT JOIN sc_member_package p ON p.id = o.product_id AND p.delete_flag = 'NOT_DELETE'
+        LEFT JOIN sc_member_package p ON p.id = o.product_id
+        LEFT JOIN t_recharge_record r ON r.id = o.recharge_record_id
         WHERE ${where}
       `;
       const total = await sql<{ total: number }>`SELECT COUNT(*) AS total ${from}`.execute(db);
@@ -153,8 +263,10 @@ export function registerPaymentOrderAdminRoutes(
           o.user_id AS userId,
           cu.NICKNAME AS nickname,
           cu.AVATAR AS avatar,
-          p.package_name AS packageName,
-          COALESCE(NULLIF(p.ext_json, ''), o.remark) AS product,
+          COALESCE(NULLIF(p.package_name, ''), r.package_name) AS packageName,
+          p.ext_json AS packageExt,
+          o.remark AS remark,
+          r.package_name AS rechargeName,
           o.pay_channel AS payChannel,
           o.status AS status,
           ROUND(${amountYuan}, 2) AS amount,
@@ -165,10 +277,10 @@ export function registerPaymentOrderAdminRoutes(
       `.execute(db);
       return ok(
         adminPage(
-          rows.rows.map((row) => ({
+          rows.rows.map(({ packageExt, remark, rechargeName, ...row }) => ({
             ...row,
             amount: Math.round(Number(row.amount ?? 0) * 100) / 100,
-            product: productName(row.product),
+            product: classifyOrderProduct({ packageExt, remark, rechargeName }),
           })),
           Number(total.rows[0]?.total ?? 0),
           current,
