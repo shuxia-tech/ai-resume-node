@@ -1,5 +1,11 @@
-import 'dotenv/config';
+import { existsSync } from 'node:fs';
+import { config as loadDotenv } from 'dotenv';
 import { z } from 'zod';
+
+const dotenvPath =
+  process.env.DOTENV_CONFIG_PATH ||
+  (existsSync('.env') ? '.env' : existsSync('.env.production') ? '.env.production' : '');
+if (dotenvPath) loadDotenv({ path: dotenvPath });
 
 const booleanFromEnv = z
   .enum(['true', 'false'])

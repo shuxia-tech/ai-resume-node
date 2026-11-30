@@ -50,8 +50,10 @@ export function stripApiPrefix(url: string) {
   const path = queryAt === -1 ? url : url.slice(0, queryAt);
   const query = queryAt === -1 ? '' : url.slice(queryAt);
   let normalized = path.replace(/\/{2,}/g, '/');
-  if (normalized === '/api') normalized = '/';
-  else if (normalized.startsWith('/api/')) normalized = normalized.slice(4);
+  while (normalized === '/api' || normalized.startsWith('/api/')) {
+    normalized = normalized === '/api' ? '/' : normalized.slice(4);
+  }
+  if (!normalized.startsWith('/')) normalized = `/${normalized}`;
   return `${normalized}${query}`;
 }
 

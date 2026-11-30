@@ -321,6 +321,10 @@ describe('foundation', () => {
     const doubled = await app.inject({ method: 'GET', url: '//c/resume/memberPackage' });
     expect(doubled.statusCode).not.toBe(404);
     expect(doubled.json()).toMatchObject({ code: 401 });
+
+    const repeated = await app.inject({ method: 'GET', url: '/api/api/app/paymentorder/statistics' });
+    expect(repeated.statusCode).not.toBe(404);
+    expect(repeated.json()).toMatchObject({ code: 401 });
     await app.close();
   });
 
