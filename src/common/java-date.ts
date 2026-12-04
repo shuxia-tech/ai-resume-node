@@ -7,6 +7,23 @@ export function formatJavaDate(date: Date): string {
   return date.toISOString().slice(0, 19).replace('T', ' ');
 }
 
+/** Current Shanghai wall-clock digits, stored on the Date's UTC fields. */
+export function shanghaiNow(now = new Date()): Date {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Shanghai',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(now);
+  const read = (type: Intl.DateTimeFormatPartTypes) =>
+    Number(parts.find((part) => part.type === type)?.value);
+  return new Date(Date.UTC(read('year'), read('month') - 1, read('day'), read('hour'), read('minute'), read('second')));
+}
+
 /**
  * User-entered application time. mysql2 stores DATETIME digits on the UTC
  * clock, so a valid Shanghai calendar value is kept as those same digits.

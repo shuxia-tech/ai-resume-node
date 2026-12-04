@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { Kysely } from 'kysely';
 import { randomUUID } from 'node:crypto';
+import { shanghaiNow } from '@/common/java-date.js';
 import { AppError } from '@/common/errors.js';
 import { ok } from '@/common/http-response.js';
 import { requireUser, requestToken } from '@/auth/request-user.js';
@@ -105,8 +106,8 @@ export function registerJsapiTestRoutes(app: FastifyInstance, env: AppEnv, db: K
       .values({
         id,
         delete_flag: 'NOT_DELETE',
-        create_time: new Date(),
-        update_time: new Date(),
+        create_time: shanghaiNow(),
+        update_time: shanghaiNow(),
         pay_channel: 'MOCK_JSAPI',
         amount: '0.01',
         recharge_record_id: null,
@@ -118,7 +119,7 @@ export function registerJsapiTestRoutes(app: FastifyInstance, env: AppEnv, db: K
         ip: null,
         code_url: `mock://wechat-jsapi/${outTradeNo}`,
         user_id: request.userId!,
-        ext_json: JSON.stringify({ mode: 'mock', source: 'jsapi-test' }),
+        ext_json: JSON.stringify({ mode: 'mock', clock: 'shanghai', source: 'jsapi-test' }),
         redeem_code_id: null,
       })
       .execute();
@@ -185,7 +186,7 @@ export function registerJsapiTestRoutes(app: FastifyInstance, env: AppEnv, db: K
       .updateTable('t_payment_order')
       .set({
         status: normalizedStatus,
-        update_time: new Date(),
+        update_time: shanghaiNow(),
       })
       .where('order_no', '=', outTradeNo)
       .where('order_no', 'like', 'codex_jsapi_test_%')

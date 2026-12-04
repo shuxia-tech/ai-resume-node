@@ -69,16 +69,16 @@ export function operationStatText(row: StatRow) {
 }
 
 export async function loadOperationStat(db: Kysely<Database>) {
-  // Node writes these timestamps as UTC. MySQL NOW() follows the China session clock.
+  // Payment timestamps are Shanghai wall-clock digits, matching the Java stat query.
   const result = await sql<StatRow>`
     SELECT
       (SELECT count(*) FROM client_user WHERE DATE(DATE_ADD(create_time, INTERVAL 8 HOUR)) = DATE(NOW())) AS todayNewUser,
       (SELECT count(*) FROM client_user WHERE YEAR(DATE_ADD(create_time, INTERVAL 8 HOUR)) = YEAR(NOW()) AND MONTH(DATE_ADD(create_time, INTERVAL 8 HOUR)) = MONTH(NOW())) AS monthNewUser,
       (SELECT count(*) FROM client_user WHERE create_time > '2024-07-00') AS totalUser,
-      (SELECT SUM(amount) * 0.01 FROM t_payment_order WHERE status = '支付成功' AND DATE(DATE_ADD(create_time, INTERVAL 8 HOUR)) = DATE(NOW())) AS todayIncome,
-      (SELECT SUM(amount) * 0.01 FROM t_payment_order WHERE status = '支付成功' AND YEAR(DATE_ADD(create_time, INTERVAL 8 HOUR)) = YEAR(NOW()) AND MONTH(DATE_ADD(create_time, INTERVAL 8 HOUR)) = MONTH(NOW())) AS monthIncome,
-      (SELECT count(*) FROM t_payment_order WHERE status = '支付成功' AND DATE(DATE_ADD(create_time, INTERVAL 8 HOUR)) = DATE(NOW())) AS todayOrderCount,
-      (SELECT count(*) FROM t_payment_order WHERE status = '支付成功' AND YEAR(DATE_ADD(create_time, INTERVAL 8 HOUR)) = YEAR(NOW()) AND MONTH(DATE_ADD(create_time, INTERVAL 8 HOUR)) = MONTH(NOW())) AS monthOrderCount,
+      (SELECT SUM(amount) * 0.01 FROM t_payment_order WHERE status = '支付成功' AND DATE(create_time) = DATE(NOW())) AS todayIncome,
+      (SELECT SUM(amount) * 0.01 FROM t_payment_order WHERE status = '支付成功' AND YEAR(create_time) = YEAR(NOW()) AND MONTH(create_time) = MONTH(NOW())) AS monthIncome,
+      (SELECT count(*) FROM t_payment_order WHERE status = '支付成功' AND DATE(create_time) = DATE(NOW())) AS todayOrderCount,
+      (SELECT count(*) FROM t_payment_order WHERE status = '支付成功' AND YEAR(create_time) = YEAR(NOW()) AND MONTH(create_time) = MONTH(NOW())) AS monthOrderCount,
       (SELECT count(*) FROM t_payment_order WHERE status = '支付成功' AND create_time > '2024-07-24') AS totalOrderCount,
       (SELECT count(*) FROM sc_user_notification WHERE type = '系统公告' AND TO_DAYS(create_time) = TO_DAYS(now())) AS todayReadSysNotice,
       (SELECT count(*) FROM sc_user_notification WHERE type = '活动公告' AND TO_DAYS(create_time) = TO_DAYS(now())) AS todayReadActNotice,

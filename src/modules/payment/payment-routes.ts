@@ -8,6 +8,7 @@ import { fail, ok } from '@/common/http-response.js';
 import { requireUser } from '@/auth/request-user.js';
 import type { AppEnv } from '@/config/env.js';
 import type { Database, MemberPackageRow } from '@/infrastructure/database.js';
+import { shanghaiNow } from '@/common/java-date.js';
 import { notifyPaymentSuccess } from '@/modules/payment/feishu-notify.js';
 import { notifyPaymentWebSocket } from '@/modules/payment/payment-websocket.js';
 import { grantXingceMembership } from '@/modules/xingce/xingce-user-routes.js';
@@ -173,8 +174,8 @@ function livePayConfig(): WechatPayConfig {
       .values({
         id,
         delete_flag: 'NOT_DELETE',
-        create_time: new Date(),
-        update_time: new Date(),
+        create_time: shanghaiNow(),
+        update_time: shanghaiNow(),
         pay_channel: 'MOCK',
         amount: memberPackage.current_amount,
         recharge_record_id: null,
@@ -188,6 +189,7 @@ function livePayConfig(): WechatPayConfig {
         user_id: request.userId,
         ext_json: JSON.stringify({
           mode: 'mock',
+          clock: 'shanghai',
           webName: webName ?? null,
           redeemCode: params.code ?? body.redeemCode ?? '0',
         }),
@@ -295,8 +297,8 @@ function livePayConfig(): WechatPayConfig {
       .values({
         id: orderId,
         delete_flag: 'NOT_DELETE',
-        create_time: new Date(),
-        update_time: new Date(),
+        create_time: shanghaiNow(),
+        update_time: shanghaiNow(),
         pay_channel: '微信',
         amount: priced.fen,
         recharge_record_id: null,
@@ -310,6 +312,7 @@ function livePayConfig(): WechatPayConfig {
         user_id: userId,
         ext_json: JSON.stringify({
           mode: 'live',
+          clock: 'shanghai',
           webName: webName ?? null,
           redeemCodeId: priced.usedRedeem ? (redeem?.code_id ?? null) : null,
         }),
@@ -331,7 +334,7 @@ function livePayConfig(): WechatPayConfig {
     } catch (error) {
       await db
         .updateTable('t_payment_order')
-        .set({ status: '支付失败', update_time: new Date() })
+        .set({ status: '支付失败', update_time: shanghaiNow() })
         .where('id', '=', orderId)
         .execute();
       throw error;
@@ -339,7 +342,7 @@ function livePayConfig(): WechatPayConfig {
     if (unified.codeUrl) {
       await db
         .updateTable('t_payment_order')
-        .set({ code_url: unified.codeUrl, update_time: new Date() })
+        .set({ code_url: unified.codeUrl, update_time: shanghaiNow() })
         .where('id', '=', orderId)
         .execute();
     }
@@ -521,7 +524,7 @@ function livePayConfig(): WechatPayConfig {
       if (payload.status && !['SUCCESS', '支付成功', '成功'].includes(payload.status)) {
         await trx
           .updateTable('t_payment_order')
-          .set({ status: '支付失败', update_time: new Date() })
+          .set({ status: '支付失败', update_time: shanghaiNow() })
           .where('id', '=', order.id)
           .execute();
         return { response: 'SUCCESS', changed: false, userId: order.user_id };
@@ -544,7 +547,7 @@ function livePayConfig(): WechatPayConfig {
         .updateTable('t_payment_order')
         .set({
           status: '支付成功',
-          update_time: new Date(),
+          update_time: shanghaiNow(),
           recharge_record_id: `mock_${order.id.slice(0, 14)}`,
         })
         .where('id', '=', order.id)
@@ -620,10 +623,11 @@ function livePayConfig(): WechatPayConfig {
         .updateTable('t_payment_order')
         .set({
           status: '支付成功',
-          update_time: new Date(),
+          update_time: shanghaiNow(),
           openid: notice.openid ?? order.openid,
           ext_json: JSON.stringify({
             mode: 'live',
+            clock: 'shanghai',
             transactionId: notice.transaction_id ?? null,
           }),
         })
@@ -744,10 +748,11 @@ function livePayConfig(): WechatPayConfig {
             .updateTable('t_payment_order')
             .set({
               status: '支付成功',
-              update_time: new Date(),
+              update_time: shanghaiNow(),
               openid: queried.openid ?? locked.openid,
               ext_json: JSON.stringify({
                 mode: 'live',
+                clock: 'shanghai',
                 webName: 'xingce',
                 tradeState: queried.tradeState,
                 transactionId: queried.transactionId,
@@ -885,11 +890,12 @@ function livePayConfig(): WechatPayConfig {
           .updateTable('t_payment_order')
           .set({
             status: '支付成功',
-            update_time: new Date(),
+            update_time: shanghaiNow(),
             openid: queried.openid ?? locked.openid,
             recharge_record_id: rechargeId,
             ext_json: JSON.stringify({
               mode: 'live',
+              clock: 'shanghai',
               tradeState: queried.tradeState,
               transactionId: queried.transactionId,
               totalFee: queried.totalFee,

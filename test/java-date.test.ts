@@ -3,6 +3,7 @@ import {
   formatJavaDate,
   formatPayloadDates,
   isActiveShanghaiWallClock,
+  shanghaiNow,
 } from '@/common/java-date.js';
 
 describe('java date wire format', () => {
@@ -20,6 +21,12 @@ describe('java date wire format', () => {
       recordTime: '2026-10-13 00:00:00',
       list: [{ createTime: '2026-10-13 20:06:23' }],
     });
+  });
+
+  it('stores the current Shanghai wall clock on the UTC fields', () => {
+    expect(formatJavaDate(shanghaiNow(new Date('2026-11-27T19:33:29.000Z')))).toBe(
+      '2026-11-28 03:33:29',
+    );
   });
 
   it('treats stored Shanghai wall-clock expiry as GMT+8', () => {
