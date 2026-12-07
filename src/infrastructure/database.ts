@@ -292,6 +292,28 @@ export type AdSlotRow = {
   ext_json: string | null;
 };
 
+export type FreeResourceRow = {
+  id: string;
+  delete_flag: string | null;
+  create_time: Date | null;
+  update_time: Date | null;
+  file_name: string;
+  category: string | null;
+  uploaded_at: Date | string | null;
+  sort_code: number | null;
+  status: string | null;
+  click_count: number | null;
+  baidu_url: string | null;
+  baidu_extraction_code: string | null;
+  baidu_share_code: string | null;
+  baidu_attribution: string | null;
+  quark_url: string | null;
+  quark_extraction_code: string | null;
+  quark_share_code: string | null;
+  quark_attribution: string | null;
+  remark: string | null;
+};
+
 export type NotificationRow = {
   id: string;
   type: string | null;
@@ -419,6 +441,7 @@ export type Database = {
   t_front_relation: FrontRelationRow;
   t_recharge_record: RechargeRecordRow;
   sc_ad_slot_config: AdSlotRow;
+  sc_free_resource: FreeResourceRow;
   sc_notification: NotificationRow;
   sc_user_notification: UserNotificationRow;
   sc_resume_report: ResumeReportRow;

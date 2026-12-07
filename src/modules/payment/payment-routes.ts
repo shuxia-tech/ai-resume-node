@@ -26,6 +26,7 @@ import {
   wechatNotifyXml,
   type WechatPayConfig,
 } from '@/modules/payment/wechat-pay.js';
+import { handlePaymentRebates } from '@/modules/payment/invitation-rebate.js';
 
 type PaymentBody = {
   packageId?: string;
@@ -543,6 +544,13 @@ function livePayConfig(): WechatPayConfig {
         .executeTakeFirst();
       if (!user) throw new AppError(404, '用户不存在');
       await grantPackage(trx, order.user_id!, memberPackage, webName, user, `pay:${order.id}`);
+      await handlePaymentRebates(trx, {
+        payerUserId: order.user_id!,
+        amountFen: order.amount,
+        redeemCodeId: order.redeem_code_id,
+        webName: webName ?? null,
+        ip: wechatClientIp(request.ip),
+      });
       await trx
         .updateTable('t_payment_order')
         .set({
@@ -619,6 +627,13 @@ function livePayConfig(): WechatPayConfig {
         .executeTakeFirst();
       if (!user) return { response: '用户不存在', changed: false, userId: undefined };
       await grantPackage(trx, order.user_id, memberPackage, webName, user, `pay:${order.id}`);
+      await handlePaymentRebates(trx, {
+        payerUserId: order.user_id,
+        amountFen: order.amount,
+        redeemCodeId: order.redeem_code_id,
+        webName: webName ?? null,
+        ip: wechatClientIp(request.ip),
+      });
       await trx
         .updateTable('t_payment_order')
         .set({
@@ -744,6 +759,13 @@ function livePayConfig(): WechatPayConfig {
             .executeTakeFirst();
           if (!user) return 'user' as const;
           await grantPackage(trx, locked.user_id, lockedPackage, 'xingce', user, `pay:${locked.id}`);
+          await handlePaymentRebates(trx, {
+            payerUserId: locked.user_id,
+            amountFen: locked.amount,
+            redeemCodeId: locked.redeem_code_id,
+            webName: 'xingce',
+            ip: wechatClientIp(request.ip),
+          });
           await trx
             .updateTable('t_payment_order')
             .set({
@@ -886,6 +908,13 @@ function livePayConfig(): WechatPayConfig {
           } as any)
           .execute();
         await grantPackage(trx, locked.user_id, memberPackage, 'photo', user);
+        await handlePaymentRebates(trx, {
+          payerUserId: locked.user_id,
+          amountFen: locked.amount,
+          redeemCodeId: locked.redeem_code_id,
+          webName: 'photo',
+          ip: wechatClientIp(request.ip),
+        });
         await trx
           .updateTable('t_payment_order')
           .set({

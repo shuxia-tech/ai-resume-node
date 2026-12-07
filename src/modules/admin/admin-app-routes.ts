@@ -1,4 +1,5 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import ExcelJS from 'exceljs';
 import { sql, type Kysely } from 'kysely';
 import { AppError } from '@/common/errors.js';
 import { ok } from '@/common/http-response.js';
@@ -13,8 +14,84 @@ import {
   type AdminResource,
 } from '@/modules/admin/admin-crud.js';
 import { uploadToCos } from '@/modules/storage/cos-service.js';
+import {
+  FREE_RESOURCE_CREATE_TABLE_SQL,
+  ensureFreeResourceTable,
+  normalizeHttpUrl,
+  parseUploadedAt,
+  upsertFreeResource,
+} from '@/modules/free-resource/free-resource-store.js';
+
+function freeResourceCellText(value: ExcelJS.CellValue): string {
+  if (value == null) return '';
+  if (value instanceof Date) {
+    const year = value.getFullYear();
+    const month = String(value.getMonth() + 1).padStart(2, '0');
+    const day = String(value.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  }
+  if (typeof value === 'object') {
+    if ('richText' in value) return value.richText.map((item) => item.text).join('').trim();
+    // 网盘分享单元格常见结构：{ text: richText|string, hyperlink }
+    // 优先取超链接，避免 text 递归成 [object Object]。
+    if ('hyperlink' in value && typeof value.hyperlink === 'string' && value.hyperlink.trim()) {
+      return value.hyperlink.trim();
+    }
+    if ('text' in value) return freeResourceCellText(value.text as ExcelJS.CellValue);
+    if ('result' in value) return freeResourceCellText(value.result as ExcelJS.CellValue);
+  }
+  return String(value).trim();
+}
+
+function freeResourcePlainText(value: ExcelJS.CellValue): string {
+  if (value == null) return '';
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+    return String(value).trim();
+  }
+  if (value instanceof Date) return freeResourceCellText(value);
+  if (typeof value === 'object') {
+    if ('richText' in value) return value.richText.map((item) => item.text).join('').trim();
+    if ('text' in value) return freeResourcePlainText(value.text as ExcelJS.CellValue);
+    if ('result' in value) return freeResourcePlainText(value.result as ExcelJS.CellValue);
+    if ('hyperlink' in value && typeof value.hyperlink === 'string') return value.hyperlink.trim();
+  }
+  return String(value).trim();
+}
+
+function readMappedColumn(columns: Map<string, number>, row: ExcelJS.Row, names: string[]) {
+  for (const name of names) {
+    const index = columns.get(name);
+    if (!index) continue;
+    return row.getCell(index).value;
+  }
+  return null;
+}
+
+function parseShareCell(value: ExcelJS.CellValue) {
+  const plain = freeResourcePlainText(value);
+  const hyperlink = (() => {
+    if (value && typeof value === 'object' && 'hyperlink' in value && typeof value.hyperlink === 'string') {
+      return value.hyperlink.trim();
+    }
+    return '';
+  })();
+  const urlMatch = plain.match(/https?:\/\/[^\s]+/i);
+  const url = normalizeHttpUrl(hyperlink || urlMatch?.[0] || plain);
+  const extractionCode =
+    plain.match(/提取码[:：\s]*([A-Za-z0-9]+)/)?.[1] ||
+    (url ? new URL(url).searchParams.get('pwd') || undefined : undefined);
+  const shareCode = plain.match(/\/~([^~/]+)~/)?.[1];
+  const attribution = plain.match(/--\s*(.+)$/m)?.[1]?.trim();
+  return {
+    url,
+    extractionCode: extractionCode || null,
+    shareCode: shareCode || null,
+    attribution: attribution || null,
+  };
+}
 
 const MISSING_TABLES: Record<string, string> = {
+  sc_free_resource: FREE_RESOURCE_CREATE_TABLE_SQL,
   sc_cases: `
     CREATE TABLE IF NOT EXISTS sc_cases (
       id varchar(32) NOT NULL,
@@ -158,6 +235,35 @@ function normalizeClientUser(body: Record<string, unknown>) {
   }
 }
 
+function normalizeFreeResource(body: Record<string, unknown>) {
+  const fileName = queryText(body.fileName);
+  if (!fileName) throw new AppError(400, '文件名不能为空');
+  body.fileName = fileName;
+  if ('status' in body && body.status != null && body.status !== '') {
+    const status = queryText(body.status).toUpperCase();
+    if (status !== 'ENABLE' && status !== 'DISABLE') throw new AppError(400, '状态只能是启用或禁用');
+    body.status = status;
+  } else if (!body.status) {
+    body.status = 'ENABLE';
+  }
+  if ('uploadedAt' in body) {
+    const uploadedAt = parseUploadedAt(body.uploadedAt);
+    body.uploadedAt = uploadedAt;
+  }
+  for (const key of ['baiduUrl', 'quarkUrl'] as const) {
+    if (!(key in body)) continue;
+    const raw = queryText(body[key]);
+    if (!raw) {
+      body[key] = null;
+      continue;
+    }
+    const url = normalizeHttpUrl(raw);
+    if (!url) throw new AppError(400, `${key === 'baiduUrl' ? '百度' : '夸克'}链接需以 http:// 或 https:// 开头`);
+    body[key] = url;
+  }
+  if (body.sortCode == null || body.sortCode === '') body.sortCode = 0;
+}
+
 const RESOURCES: AdminResource[] = [
   table('/client/user', 'client_user', {
     orderBy: ['createTime desc'],
@@ -194,6 +300,16 @@ const RESOURCES: AdminResource[] = [
       endTime: 'le',
     },
     beforeWrite: normalizeAdSlot,
+  }),
+  table('/app/freeresource', 'sc_free_resource', {
+    orderBy: ['sortCode asc', 'uploadedAt desc', 'updateTime desc'],
+    query: {
+      fileName: 'like',
+      category: 'like',
+      status: 'eq',
+      uploadedAt: 'ge',
+    },
+    beforeWrite: normalizeFreeResource,
   }),
   table('/app/photo/template', 'sc_ai_photo_template_config', {
     orderBy: ['sortCode asc', 'updateTime desc'],
@@ -282,6 +398,7 @@ const RESOURCES: AdminResource[] = [
 export function registerAdminAppRoutes(app: FastifyInstance, env: AppEnv, db: Kysely<Database>) {
   registerAdminResources(app, env, db, RESOURCES);
   const adminGuard = requireAdmin(env, db);
+  void ensureFreeResourceTable(db);
 
   app.post('/app/adslot/changeStatus', { preHandler: adminGuard }, async (request) => {
     const body = (request.body ?? {}) as Record<string, unknown>;
@@ -323,4 +440,126 @@ export function registerAdminAppRoutes(app: FastifyInstance, env: AppEnv, db: Ky
     const file = await readUpload(request, true);
     return ok(await uploadToCos(env, file.body, file.mimetype, file.filename));
   });
+
+  app.get('/app/freeresource/import/template', { preHandler: adminGuard }, async (_request, reply) => {
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet('免费资料');
+    sheet.addRow([
+      'ID',
+      '文件名',
+      '类别',
+      '上传日期',
+      '排序',
+      '状态',
+      '百度链接',
+      '百度提取码',
+      '百度分享码',
+      '百度来源',
+      '夸克链接',
+      '夸克提取码',
+      '夸克分享码',
+      '夸克来源',
+      '备注',
+    ]);
+    sheet.addRow([
+      'sample-resource-id',
+      '示例资料.pdf',
+      '行测练习',
+      '2026-12-06',
+      10,
+      'ENABLE',
+      'https://pan.baidu.com/s/example',
+      'abcd',
+      '',
+      '',
+      'https://pan.quark.cn/s/example',
+      '',
+      '夸克分享码示例',
+      '',
+      '',
+    ]);
+    const buffer = await workbook.xlsx.writeBuffer();
+    return reply
+      .header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+      .header('Content-Disposition', 'attachment; filename="free-resource-template.xlsx"')
+      .send(Buffer.from(buffer));
+  });
+
+  app.post('/app/freeresource/import', { preHandler: adminGuard }, async (request) =>
+    importFreeResources(db, request),
+  );
+}
+
+async function importFreeResources(db: Kysely<Database>, request: FastifyRequest) {
+  await ensureFreeResourceTable(db);
+  const part = await request.file();
+  if (!part) throw new AppError(400, '请上传 Excel 文件');
+  const buffer = await part.toBuffer();
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(buffer as unknown as ExcelJS.Buffer);
+  const sheet = workbook.worksheets[0];
+  if (!sheet) throw new AppError(400, 'Excel 中未找到工作表');
+  const header = sheet.getRow(1);
+  const columns = new Map<string, number>();
+  header.eachCell((cell, index) => columns.set(freeResourcePlainText(cell.value), index));
+  const hasFileName = ['文件名', '资料名称', '名称'].some((name) => columns.has(name));
+  if (!hasFileName) throw new AppError(400, '缺少列：文件名');
+
+  // 按文件名匹配已有记录，避免重复导入。
+  const existing = await sql<{ id: string; file_name: string }>`
+    SELECT id, file_name FROM sc_free_resource WHERE delete_flag = 'NOT_DELETE'
+  `.execute(db);
+  const idByName = new Map(existing.rows.map((row) => [row.file_name.trim(), row.id]));
+
+  let imported = 0;
+  let skipped = 0;
+  for (let rowNumber = 2; rowNumber <= sheet.rowCount; rowNumber += 1) {
+    const row = sheet.getRow(rowNumber);
+    const readText = (...names: string[]) =>
+      freeResourcePlainText(readMappedColumn(columns, row, names));
+    const fileName = readText('文件名', '资料名称', '名称');
+    if (!fileName) {
+      skipped += 1;
+      continue;
+    }
+    const baidu = parseShareCell(readMappedColumn(columns, row, ['百度链接', '百度网盘链接', '百度网盘', '百度']));
+    const quark = parseShareCell(readMappedColumn(columns, row, ['夸克链接', '夸克网盘链接', '夸克网盘', '夸克']));
+    if (readText('百度链接', '百度网盘链接', '百度网盘', '百度') && !baidu.url) {
+      throw new AppError(400, `第 ${rowNumber} 行百度链接无效`);
+    }
+    if (readText('夸克链接', '夸克网盘链接', '夸克网盘', '夸克') && !quark.url) {
+      throw new AppError(400, `第 ${rowNumber} 行夸克链接无效`);
+    }
+    const sortRaw = readText('排序');
+    const sortCode = sortRaw ? Number(sortRaw) : imported + 1;
+    if (sortRaw && !Number.isFinite(sortCode)) {
+      throw new AppError(400, `第 ${rowNumber} 行排序必须是数字`);
+    }
+    const statusRaw = queryText(readText('状态')).toUpperCase() || 'ENABLE';
+    if (statusRaw !== 'ENABLE' && statusRaw !== 'DISABLE') {
+      throw new AppError(400, `第 ${rowNumber} 行状态只能是 ENABLE 或 DISABLE`);
+    }
+    const resourceId = readText('ID') || idByName.get(fileName);
+    const id = await upsertFreeResource(db, {
+      ...(resourceId ? { id: resourceId } : {}),
+      fileName,
+      category: readText('类别', '类型', '分类') || null,
+      uploadedAt: readText('上传日期', '上传时间', '日期') || null,
+      sortCode: Number.isFinite(sortCode) ? sortCode : imported + 1,
+      status: statusRaw,
+      baiduUrl: baidu.url,
+      baiduExtractionCode: readText('百度提取码') || baidu.extractionCode,
+      baiduShareCode: readText('百度分享码') || baidu.shareCode,
+      baiduAttribution: readText('百度来源') || baidu.attribution,
+      quarkUrl: quark.url,
+      quarkExtractionCode: readText('夸克提取码') || quark.extractionCode,
+      quarkShareCode: readText('夸克分享码') || quark.shareCode,
+      quarkAttribution: readText('夸克来源') || quark.attribution,
+      remark: readText('备注') || null,
+    });
+    idByName.set(fileName, id);
+    imported += 1;
+  }
+  if (imported === 0) throw new AppError(400, '未找到有效数据');
+  return ok(`成功导入 ${imported} 条资料${skipped ? `，跳过 ${skipped} 行空数据` : ''}`);
 }

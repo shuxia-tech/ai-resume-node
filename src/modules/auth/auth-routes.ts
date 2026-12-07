@@ -14,6 +14,12 @@ import type { AppEnv } from '@/config/env.js';
 import type { Database } from '@/infrastructure/database.js';
 import type { Kysely } from 'kysely';
 import { fetchJson } from '@/common/http-client.js';
+import {
+  allocateInvitationCode,
+  handlerHeaderInvitationCode,
+  hasUsedInvitationCode,
+  invitationCodeFromHeaders,
+} from '@/modules/auth/offer-invitation.js';
 
 type WechatTokenResponse = {
   access_token?: string;
@@ -203,6 +209,7 @@ async function findOrCreateWechatUser(db: Kysely<Database>, profile: WechatProfi
     return existing.ID;
   }
   const id = randomUUID().replaceAll('-', '').slice(0, 20);
+  const invitationCode = await allocateInvitationCode(db);
   await db
     .insertInto('client_user')
     .values({
@@ -212,6 +219,7 @@ async function findOrCreateWechatUser(db: Kysely<Database>, profile: WechatProfi
       AVATAR: profile.headimgurl ?? null,
       union_id: profile.unionid ?? null,
       wechat_openid: profile.openid,
+      invitation_code: invitationCode,
       DELETE_FLAG: 'NOT_DELETE',
       user_status: 'ENABLE',
       create_time: new Date(),
@@ -270,7 +278,11 @@ function shanghaiDay(now = new Date()) {
 
 function mapUser(
   user: Record<string, unknown>,
-  flags: { hasSignedIn: boolean; weeklyQuestionnaireFlag: boolean },
+  flags: {
+    hasSignedIn: boolean;
+    weeklyQuestionnaireFlag: boolean;
+    hasUseInvitationCode: boolean | null;
+  },
 ) {
   const extJson = column(user, 'EXT_JSON', 'ext_json') ?? null;
   const userStatus = column(user, 'USER_STATUS', 'user_status') ?? null;
@@ -311,7 +323,7 @@ function mapUser(
     invitationRebateRate: decimalOrNull(column(user, 'invitation_rebate_rate')),
     weeklyQuestionnaireFlag: flags.weeklyQuestionnaireFlag,
     createTime: column(user, 'CREATE_TIME', 'create_time') ?? null,
-    hasUseInvitationCode: null,
+    hasUseInvitationCode: flags.hasUseInvitationCode,
     hasDistributionPromoCode: flag(column(user, 'has_distribution_promo_code')),
     hasPublishCases: flag(column(user, 'has_publish_cases')),
     shareFreeMember: numberOrNull(column(user, 'share_free_member')),
@@ -391,30 +403,58 @@ export function registerAuthRoutes(app: FastifyInstance, env: AppEnv, db: Kysely
     ),
   );
 
-  async function currentUser(request: any) {
+  async function currentUser(request: any, webName?: string) {
     await authenticate(request);
-    const user = await db
+    const userId = request.userId as string;
+    let user = await db
       .selectFrom('client_user')
       .selectAll()
-      .where('ID', '=', request.userId!)
+      .where('ID', '=', userId)
       .where('DELETE_FLAG', '=', 'NOT_DELETE')
       .executeTakeFirst();
     if (!user) throw new AppError(404, '用户不存在');
-    const userId = request.userId as string;
-    const [signedIn, weeklyQuestionnaire] = await Promise.all([
+
+    const invitationCode = invitationCodeFromHeaders(request.headers ?? {});
+    if (invitationCode) {
+      const result = await handlerHeaderInvitationCode(db, {
+        userId,
+        createTime: (user as any).create_time ?? (user as any).CREATE_TIME,
+        offerMemberExpirationTime: (user as any).offer_member_expiration_time,
+        webName: webName ?? null,
+        invitationCode,
+        graceSince: env.OFFER_INVITE_BACKFILL_SINCE ?? null,
+      });
+      if (result.rewarded || result.linked) {
+        user = await db
+          .selectFrom('client_user')
+          .selectAll()
+          .where('ID', '=', userId)
+          .where('DELETE_FLAG', '=', 'NOT_DELETE')
+          .executeTakeFirst();
+        if (!user) throw new AppError(404, '用户不存在');
+      }
+    }
+
+    const [signedIn, weeklyQuestionnaire, usedInvitation] = await Promise.all([
       readAuthCache(env, `HasSignedIn_${shanghaiDay()}_${userId}`),
       readAuthCache(env, `WeeklyQuestionnaireFlag_${userId}`),
+      hasUsedInvitationCode(db, userId),
     ]);
     return ok(
       mapUser(user as Record<string, unknown>, {
         hasSignedIn: signedIn !== null,
         weeklyQuestionnaireFlag: weeklyQuestionnaire !== null,
+        hasUseInvitationCode: usedInvitation,
       }),
     );
   }
-  app.get('/auth/c/getLoginUser', { preHandler: authenticate }, currentUser);
-  app.get('/auth/c/getLoginUser/offer', { preHandler: authenticate }, currentUser);
-  app.get('/auth/c/getLoginUser/photo', { preHandler: authenticate }, currentUser);
+  app.get('/auth/c/getLoginUser', { preHandler: authenticate }, (request) => currentUser(request));
+  app.get('/auth/c/getLoginUser/offer', { preHandler: authenticate }, (request) =>
+    currentUser(request, 'offer'),
+  );
+  app.get('/auth/c/getLoginUser/photo', { preHandler: authenticate }, (request) =>
+    currentUser(request),
+  );
   app.get('/auth/c/doLogout', { preHandler: authenticate }, async (request) => {
     const token = requestToken(request);
     if (token) await deleteClientToken(env, token);

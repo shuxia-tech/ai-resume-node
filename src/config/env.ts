@@ -111,6 +111,18 @@ const envSchema = z
     PHOTO_COMPENSATION_ENABLED: booleanFromEnv,
     PHOTO_COMPENSATION_INTERVAL_MS: positiveIntFromEnv(5 * 60 * 1000, 7 * 24 * 60 * 60 * 1000),
     PHOTO_COMPENSATION_STALE_MINUTES: positiveIntFromEnv(15, 7 * 24 * 60),
+    // Offer invite VIP backfill: unbound users created on/after this time may still
+    // claim once beyond the normal 3-minute window when invitationCode header remains.
+    // Accepts ISO datetime or YYYY-MM-DD (treated as UTC midnight).
+    OFFER_INVITE_BACKFILL_SINCE: z.preprocess((value) => {
+      if (value == null || value === '') return undefined;
+      const raw = String(value).trim();
+      const parsed = /^\d{4}-\d{2}-\d{2}$/.test(raw)
+        ? new Date(`${raw}T00:00:00.000Z`)
+        : new Date(raw);
+      if (Number.isNaN(parsed.getTime())) return value;
+      return parsed.toISOString();
+    }, z.string().datetime().optional()),
   })
   .superRefine((data, context) => {
     const [width, height] = data.DOUBAO_IMAGE_SIZE.split('x').map(Number);

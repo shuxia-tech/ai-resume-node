@@ -53,6 +53,7 @@ const SEED: Array<Omit<MenuRow, 'enabled' | 'deleted'> & { enabled?: number }> =
   { id: 'resume-modules', parentId: 'resume-group', title: '简历模块', path: '/business/resume-modules', icon: 'Tickets', sortCode: 20, protected: 0 },
   { id: 'resume-report', parentId: 'resume-group', title: '简历报告', path: '/business/resume-report', icon: 'Tickets', sortCode: 30, protected: 0 },
   { id: 'ad-slot', parentId: null, title: '营销广告', path: '/business/ad-slot', icon: 'Picture', sortCode: 80, protected: 0 },
+  { id: 'free-resource', parentId: null, title: '免费资料', path: '/business/free-resource', icon: 'FolderOpened', sortCode: 85, protected: 0 },
   { id: 'member-package', parentId: null, title: '会员套餐', path: '/business/member-package', icon: 'Goods', sortCode: 90, protected: 0 },
   { id: 'payment-order', parentId: null, title: '订单列表', path: '/orders', icon: 'Wallet', sortCode: 45, protected: 0 },
   { id: 'notification', parentId: null, title: '通知', path: '/business/notification', icon: 'Bell', sortCode: 100, protected: 0 },
@@ -99,6 +100,7 @@ async function createAndSeed(db: Kysely<Database>): Promise<void> {
   const count = await sql<{ total: number }>`SELECT COUNT(*) AS total FROM admin_menu`.execute(db);
   if (Number(count.rows[0]?.total ?? 0) > 0) {
     await ensurePaymentOrderMenu(db);
+    await ensureSeedMenu(db, 'free-resource');
     return;
   }
   const now = new Date();
@@ -116,8 +118,8 @@ async function createAndSeed(db: Kysely<Database>): Promise<void> {
   });
 }
 
-async function ensurePaymentOrderMenu(db: Kysely<Database>) {
-  const item = SEED.find((entry) => entry.id === 'payment-order');
+async function ensureSeedMenu(db: Kysely<Database>, id: string) {
+  const item = SEED.find((entry) => entry.id === id);
   if (!item) return;
   const existing = await sql<{ id: string; path: string; sortCode: number }>`
     SELECT id, path, sort_code AS sortCode FROM admin_menu WHERE id = ${item.id} LIMIT 1
@@ -136,10 +138,15 @@ async function ensurePaymentOrderMenu(db: Kysely<Database>) {
   if (current.path !== item.path || Number(current.sortCode) !== item.sortCode) {
     await sql`
       UPDATE admin_menu
-      SET path = ${item.path}, parent_id = NULL, sort_code = ${item.sortCode}, update_time = ${now}
+      SET path = ${item.path}, parent_id = NULL, sort_code = ${item.sortCode}, title = ${item.title},
+          icon = ${item.icon}, update_time = ${now}
       WHERE id = ${item.id}
     `.execute(db);
   }
+}
+
+async function ensurePaymentOrderMenu(db: Kysely<Database>) {
+  await ensureSeedMenu(db, 'payment-order');
 }
 
 async function listRows(db: Kysely<Database>): Promise<MenuRow[]> {

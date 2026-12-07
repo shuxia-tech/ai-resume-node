@@ -28,6 +28,7 @@ import { registerAdminFeatureRoutes } from '@/modules/admin/admin-feature-routes
 import { registerCampusCircleRoutes } from '@/modules/campus-circle/campus-routes.js';
 import { registerDistributionRoutes } from '@/modules/distribution/distribution-routes.js';
 import { registerAdSlotRoutes } from '@/modules/ad-slot/ad-slot-routes.js';
+import { registerFreeResourceRoutes } from '@/modules/free-resource/free-resource-routes.js';
 import { registerNotificationRoutes } from '@/modules/notification/notification-routes.js';
 import { registerPaymentRoutes } from '@/modules/payment/payment-routes.js';
 import { registerJsapiTestRoutes } from '@/modules/payment/jsapi-test-routes.js';
@@ -136,6 +137,7 @@ export function buildApp(env: AppEnv = loadEnv()): FastifyInstance {
   registerCampusCircleRoutes(app, env, database);
   registerDistributionRoutes(app, env, database);
   registerAdSlotRoutes(app, env, database);
+  registerFreeResourceRoutes(app, env, database);
   registerNotificationRoutes(app, env, database);
   registerPaymentRoutes(app, env, database);
   registerPaymentWebSocket(app);
