@@ -10,11 +10,19 @@ const JAVA_OPS_WEBHOOK =
   'https://open.feishu.cn/open-apis/bot/v2/hook/9a137728-64e6-46d8-9d6e-145adbe5f19c';
 
 export function orderWebhook(env: Pick<AppEnv, 'NODE_ENV' | 'FEISHU_ORDER_WEBHOOK_URL'>) {
-  return env.FEISHU_ORDER_WEBHOOK_URL ?? (env.NODE_ENV === 'production' ? JAVA_ORDER_WEBHOOK : undefined);
+  return (
+    env.FEISHU_ORDER_WEBHOOK_URL ?? (env.NODE_ENV === 'production' ? JAVA_ORDER_WEBHOOK : undefined)
+  );
 }
 
 export function opsWebhook(env: Pick<AppEnv, 'NODE_ENV' | 'FEISHU_OPS_WEBHOOK_URL'>) {
-  return env.FEISHU_OPS_WEBHOOK_URL ?? (env.NODE_ENV === 'production' ? JAVA_OPS_WEBHOOK : undefined);
+  return (
+    env.FEISHU_OPS_WEBHOOK_URL ?? (env.NODE_ENV === 'production' ? JAVA_OPS_WEBHOOK : undefined)
+  );
+}
+
+export function feedbackWebhook(env: Pick<AppEnv, 'FEISHU_FEEDBACK_WEBHOOK_URL'>) {
+  return env.FEISHU_FEEDBACK_WEBHOOK_URL;
 }
 
 export function formatPayYuan(amountFen: number) {
@@ -31,7 +39,12 @@ export function paymentSuccessText(input: {
   return `用户：${input.userId}_${input.nickname?.trim() || ''}，支付成功，支付金额：${formatPayYuan(input.amountFen)}，套餐：${input.packageName}`;
 }
 
-export async function postFeishuText(webhook: string, text: string, log: FastifyBaseLogger, label: string) {
+export async function postFeishuText(
+  webhook: string,
+  text: string,
+  log: FastifyBaseLogger,
+  label: string,
+) {
   const response = await fetchWithTimeout(
     webhook,
     {

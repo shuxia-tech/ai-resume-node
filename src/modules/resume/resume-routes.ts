@@ -7,6 +7,8 @@ import type { AppEnv } from '@/config/env.js';
 import type { Database } from '@/infrastructure/database.js';
 import type { Kysely } from 'kysely';
 import { sql } from 'kysely';
+import { feedbackContentOf, notifyResumeFeedback } from '@/modules/resume/feedback-notify.js';
+import { persistResumeFeedback } from '@/modules/resume/feedback-store.js';
 
 export const DEFAULT_MODULE_TYPES = [
   '基本信息',
@@ -387,9 +389,20 @@ export function registerResumeRoutes(app: FastifyInstance, env: AppEnv, db: Kyse
 
   app.post('/c/resume/feedback', { preHandler: authenticate }, async (request) => {
     const body = bodyRecord(request.body);
-    const content = body.content ?? body.feedbackContent;
-    if (typeof content !== 'string' || content.trim() === '')
-      throw new AppError(400, '反馈内容不能为空');
+    const content = feedbackContentOf(body);
+    if (content.trim() === '') throw new AppError(400, '反馈内容不能为空');
+    if (!request.userId) throw new AppError(401, '登录状态已失效');
+    try {
+      await persistResumeFeedback(db, { userId: request.userId, body });
+    } catch (error) {
+      request.log.warn({ err: error, userId: request.userId }, '意见反馈入库失败');
+    }
+    // 推到单独的反馈飞书机器人，不把反馈正文写入日志。
+    await notifyResumeFeedback(env, request.log, {
+      userId: request.userId,
+      body,
+      db,
+    });
     return ok(null);
   });
 

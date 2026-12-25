@@ -9,6 +9,7 @@ import { fail, ok } from '@/common/http-response.js';
 import { formatPayloadDates } from '@/common/java-date.js';
 import { createDatabase } from '@/infrastructure/database.js';
 import { registerResumeRoutes } from '@/modules/resume/resume-routes.js';
+import { registerResumeFeedbackAdminRoutes } from '@/modules/resume/feedback-store.js';
 import { registerJisuResumeRoutes } from '@/modules/jisu/jisu-resume-routes.js';
 import { registerXingceRoutes } from '@/modules/xingce/xingce-routes.js';
 import { registerXingceUserRoutes } from '@/modules/xingce/xingce-user-routes.js';
@@ -134,6 +135,7 @@ export function buildApp(env: AppEnv = loadEnv()): FastifyInstance {
   registerAdminAppRoutes(app, env, database);
   registerPaymentOrderAdminRoutes(app, env, database);
   registerAdminFeatureRoutes(app, env, database);
+  registerResumeFeedbackAdminRoutes(app, env, database);
   registerCampusCircleRoutes(app, env, database);
   registerDistributionRoutes(app, env, database);
   registerAdSlotRoutes(app, env, database);

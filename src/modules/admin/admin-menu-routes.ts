@@ -56,6 +56,7 @@ const SEED: Array<Omit<MenuRow, 'enabled' | 'deleted'> & { enabled?: number }> =
   { id: 'free-resource', parentId: null, title: '免费资料', path: '/business/free-resource', icon: 'FolderOpened', sortCode: 85, protected: 0 },
   { id: 'member-package', parentId: null, title: '会员套餐', path: '/business/member-package', icon: 'Goods', sortCode: 90, protected: 0 },
   { id: 'payment-order', parentId: null, title: '订单列表', path: '/orders', icon: 'Wallet', sortCode: 45, protected: 0 },
+  { id: 'resume-feedback', parentId: null, title: '用户反馈', path: '/business/feedback', icon: 'ChatDotRound', sortCode: 95, protected: 0 },
   { id: 'notification', parentId: null, title: '通知', path: '/business/notification', icon: 'Bell', sortCode: 100, protected: 0 },
   { id: 'resume-tags', parentId: null, title: '标签关联', path: '/business/resume-tags', icon: 'PriceTag', sortCode: 110, protected: 0 },
   { id: 'function-limits', parentId: null, title: '使用限制', path: '/business/function-limits', icon: 'Lock', sortCode: 120, protected: 0 },
@@ -101,6 +102,7 @@ async function createAndSeed(db: Kysely<Database>): Promise<void> {
   if (Number(count.rows[0]?.total ?? 0) > 0) {
     await ensurePaymentOrderMenu(db);
     await ensureSeedMenu(db, 'free-resource');
+    await ensureSeedMenu(db, 'resume-feedback');
     return;
   }
   const now = new Date();
